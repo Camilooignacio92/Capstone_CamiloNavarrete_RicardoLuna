@@ -1,92 +1,100 @@
 import React from 'react';
+import { ActivityIndicator, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
+
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 
-import HomeScreen from './src/screens/HomeScreen';
-import AddVehicleScreen from './src/screens/AddVehicleScreen';
-import ProfileScreen from './src/screens/ProfileScreen';
 import LoginScreen from './src/screens/LoginScreen';
+import HomeScreen from './src/screens/HomeScreen';
+import BookingsScreen from './src/screens/BookingsScreen';
+import ProfileScreen from './src/screens/ProfileScreen';
+import SuperAdminScreen from './src/screens/SuperAdminScreen';
 
-const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
+const Tab = createBottomTabNavigator();
 
-function ClientStack() {
-  return (
-    <Stack.Navigator screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="HomeScreen" component={HomeScreen} />
-    </Stack.Navigator>
-  );
-}
-
-function AdminStack() {
-  return (
-    <Stack.Navigator screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="AdminFleetScreen" component={HomeScreen} />
-      <Stack.Screen name="AddVehicleScreen" component={AddVehicleScreen} />
-    </Stack.Navigator>
-  );
-}
-
-function AuthenticatedTabs() {
+function MainTabs() {
   const { activeRole } = useAuth();
   const { theme } = useTheme();
-  const isAdminMode = activeRole === 'admin';
+
+  // Si el usuario elige "3. Admin" en el selector superior, mostramos directo SuperAdminScreen
+  if (activeRole === 'superadmin') {
+    return <SuperAdminScreen />;
+  }
 
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: theme?.dark ? '#60a5fa' : isAdminMode ? '#0f172a' : '#2563eb',
-        tabBarInactiveTintColor: '#94a3b8',
         tabBarStyle: {
+          backgroundColor: theme.card,
+          borderTopColor: theme.border,
           height: 62,
           paddingBottom: 8,
           paddingTop: 6,
-          borderTopColor: theme?.border || '#e2e8f0',
-          backgroundColor: theme?.tabBar || '#ffffff',
         },
-        tabBarIcon: ({ focused, color, size }) => {
-          let iconName;
-          if (route.name === 'Explorar') {
-            iconName = focused ? 'search' : 'search-outline';
-          } else if (route.name === 'Mi Flota') {
-            iconName = focused ? 'construct' : 'construct-outline';
-          } else if (route.name === 'Publicar') {
-            iconName = focused ? 'add-circle' : 'add-circle-outline';
-          } else if (route.name === 'Cuenta') {
-            iconName = focused ? 'person-circle' : 'person-circle-outline';
+        tabBarActiveTintColor: '#F59E0B',
+        tabBarInactiveTintColor: theme.subtext,
+        tabBarIcon: ({ color, size }) => {
+          let iconName = 'grid-outline';
+          if (route.name === 'Catálogo') {
+            iconName = activeRole === 'seller' ? 'construct-outline' : 'search-outline';
+          } else if (route.name === 'Actividad') {
+            iconName = 'receipt-outline';
+          } else if (route.name === 'Perfil') {
+            iconName = 'person-outline';
           }
           return <Ionicons name={iconName} size={size} color={color} />;
         },
       })}
     >
-      {isAdminMode ? (
-        <>
-          <Tab.Screen name="Mi Flota" component={AdminStack} />
-          <Tab.Screen name="Publicar" component={AddVehicleScreen} />
-        </>
-      ) : (
-        <Tab.Screen name="Explorar" component={ClientStack} />
-      )}
-
-      <Tab.Screen name="Cuenta" component={ProfileScreen} />
+      <Tab.Screen
+        name="Catálogo"
+        component={HomeScreen}
+        options={{
+          tabBarLabel: activeRole === 'seller' ? 'Mi Flota' : 'Catálogo',
+        }}
+      />
+      <Tab.Screen
+        name="Actividad"
+        component={BookingsScreen}
+        options={{
+          tabBarLabel: activeRole === 'seller' ? 'Ventas y Docs' : 'Mis Arriendos',
+        }}
+      />
+      <Tab.Screen
+        name="Perfil"
+        component={ProfileScreen}
+        options={{ tabBarLabel: 'Perfil y Soporte' }}
+      />
     </Tab.Navigator>
   );
 }
 
 function RootNavigator() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0F172A' }}>
+        <ActivityIndicator size="large" color="#F59E0B" />
+      </View>
+    );
+  }
 
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
-      {user ? (
-        <Stack.Screen name="MainApp" component={AuthenticatedTabs} />
+      {!user ? (
+        <Stack.Screen name="Login" component={LoginScreen} />
       ) : (
-        <Stack.Screen name="LoginScreen" component={LoginScreen} />
+        <>
+          <Stack.Screen name="Main" component={MainTabs} />
+          <Stack.Screen name="SuperAdmin" component={SuperAdminScreen} />
+        </>
       )}
     </Stack.Navigator>
   );

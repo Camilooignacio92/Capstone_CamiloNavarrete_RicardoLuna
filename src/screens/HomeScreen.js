@@ -3,440 +3,314 @@ import {
   View,
   Text,
   StyleSheet,
-  TextInput,
-  TouchableOpacity,
   FlatList,
-  SafeAreaView,
-  ActivityIndicator,
+  TouchableOpacity,
+  Image,
   Alert,
-  RefreshControl,
+  ActivityIndicator,
+  SafeAreaView,
   Modal,
+  TextInput,
+  RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { supabase } from '../config/supabase';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import RoleSwitchPill from '../components/RoleSwitchPill';
-
-const CATEGORIES = [
-  { label: 'Todas las categorías', value: 'Todas', icon: 'apps-outline' },
-  { label: 'Tolva', value: 'Tolva', icon: 'cube-outline' },
-  { label: 'Cama Baja', value: 'Cama Baja', icon: 'car-sport-outline' },
-  { label: 'Aljibe', value: 'Aljibe', icon: 'water-outline' },
-  { label: 'Pluma', value: 'Pluma', icon: 'construct-outline' },
-  { label: 'Excavadora', value: 'Excavadora', icon: 'hammer-outline' },
-];
-
-const MONTHS_ES = [
-  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
-];
-const WEEKDAYS_ES = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];
 
 export default function HomeScreen({ navigation }) {
-  const { user, activeRole } = useAuth();
+  const { user, activeRole, switchViewRole, isSuperAdmin } = useAuth();
   const { theme } = useTheme();
-  const isAdminMode = user && activeRole === 'admin';
+  const isSellerMode = activeRole === 'seller';
 
   const [machines, setMachines] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('Todas');
-  const [categoryModalVisible, setCategoryModalVisible] = useState(false);
 
-  // Favoritos
-  const [savedIds, setSavedIds] = useState([]);
-  const [showOnlySaved, setShowOnlySaved] = useState(false);
+  // Modal unificado para Subir o Editar maquinaria (Vendedor)
+  const [modalVisible, setModalVisible] = useState(false);
+  const [editingMachine, setEditingMachine] = useState(null);
+  const [machineName, setMachineName] = useState('');
+  const [machinePlate, setMachinePlate] = useState('');
+  const [machinePrice, setMachinePrice] = useState('');
+  const [machineCategory, setMachineCategory] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  // Calificación con estrellas
-  const [ratingModalVisible, setRatingModalVisible] = useState(false);
-  const [machineToRate, setMachineToRate] = useState(null);
-  const [selectedStars, setSelectedStars] = useState(5);
-  const [submittingRating, setSubmittingRating] = useState(false);
-
-  // Edición de precio (Admin)
-  const [priceModalVisible, setPriceModalVisible] = useState(false);
-  const [machineToEditPrice, setMachineToEditPrice] = useState(null);
-  const [newPriceInput, setNewPriceInput] = useState('');
-  const [savingPrice, setSavingPrice] = useState(false);
-
-  // Calendario de Arriendo
-  const [bookingModalVisible, setBookingModalVisible] = useState(false);
-  const [machineToBook, setMachineToBook] = useState(null);
-  const [calendarDate, setCalendarDate] = useState(new Date());
-  const [selectedDayStr, setSelectedDayStr] = useState(null);
-  const [submittingBooking, setSubmittingBooking] = useState(false);
-
-  const fetchMachines = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('machines')
-        .select('*')
-        .order('rating', { ascending: false, nullsFirst: false })
-        .order('rating_count', { ascending: false })
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-      setMachines(data || []);
-    } catch (err) {
-      console.error('Error al cargar maquinarias:', err.message);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+  // Modal para Arrendar Maquinaria (Comprador)
+  const [rentModalVisible, setRentModalVisible] = useState(false);
+  const [selectedMachine, setSelectedMachine] = useState(null);
+  const [rentDays, setRentDays] = useState('1');
+  const [renting, setRenting] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       fetchMachines();
-    }, [])
+    }, [activeRole])
   );
 
-  const onRefresh = () => {
+  const fetchMachines = async () => {
+    setLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('machines')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+
+      const allMachines = data || [];
+
+      if (!isSellerMode) {
+        // En Vista Comprador mostramos las aprobadas/disponibles
+        const available = allMachines.filter(
+          (m) => m.status === 'Disponible' || m.status === 'approved'
+        );
+        setMachines(available);
+      } else {
+        // En Vista Vendedor mostramos todas para gestionar y editar
+        setMachines(allMachines);
+      }
+    } catch (error) {
+      Alert.alert('Error', 'No se pudo cargar el catálogo de maquinaria.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const onRefresh = async () => {
     setRefreshing(true);
-    fetchMachines();
+    await fetchMachines();
+    setRefreshing(false);
   };
 
-  const toggleSaveMachine = (id) => {
-    setSavedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+  // Abrir modal en modo CREAR
+  const openCreateModal = () => {
+    setEditingMachine(null);
+    setMachineName('');
+    setMachinePlate('');
+    setMachineCategory('');
+    setMachinePrice('');
+    setModalVisible(true);
   };
 
-  const formatCLP = (amount) => {
-    const num = Number(amount) || 180000;
-    return '$' + num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  // Abrir modal en modo EDITAR
+  const openEditModal = (item) => {
+    setEditingMachine(item);
+    setMachineName(item.name || item.title || '');
+    setMachinePlate(item.plate || '');
+    setMachineCategory(item.category || '');
+    setMachinePrice(String(item.price_per_day || ''));
+    setModalVisible(true);
   };
 
-  // --- LÓGICA DEL CALENDARIO DE ARRIENDO ---
-  const openBookingModal = (machine) => {
-    setMachineToBook(machine);
-    setCalendarDate(new Date());
-    setSelectedDayStr(null);
-    setBookingModalVisible(true);
-  };
-
-  const changeMonth = (offset) => {
-    const next = new Date(calendarDate.getFullYear(), calendarDate.getMonth() + offset, 1);
-    setCalendarDate(next);
-  };
-
-  const getCalendarDays = () => {
-    const year = calendarDate.getFullYear();
-    const month = calendarDate.getMonth();
-    const firstDayIndex = (new Date(year, month, 1).getDay() + 6) % 7; // Lunes = 0
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-    const cells = [];
-    for (let i = 0; i < firstDayIndex; i++) {
-      cells.push(null);
-    }
-    for (let d = 1; d <= daysInMonth; d++) {
-      cells.push(d);
-    }
-    return cells;
-  };
-
-  const formatDateDisplay = (isoStr) => {
-    if (!isoStr) return '';
-    const [y, m, d] = isoStr.split('-');
-    return `${d} de ${MONTHS_ES[parseInt(m, 10) - 1]} de ${y}`;
-  };
-
-  const handleConfirmBookingPrompt = () => {
-    if (!selectedDayStr || !machineToBook) {
-      Alert.alert('Selecciona un día', 'Por favor toca un día en el calendario para continuar.');
+  // Guardar publicación nueva o edición
+  const handleSaveMachine = async () => {
+    if (!machineName.trim() || !machinePrice.trim()) {
+      Alert.alert(
+        'Campos requeridos',
+        'Ingresa el nombre y el precio diario de la máquina.'
+      );
       return;
     }
 
-    const formattedDate = formatDateDisplay(selectedDayStr);
-    const priceText = formatCLP(machineToBook.price_per_day);
+    const parsedPrice = parseFloat(machinePrice);
+    if (isNaN(parsedPrice) || parsedPrice <= 0) {
+      Alert.alert('Precio inválido', 'Ingresa un valor numérico mayor a 0.');
+      return;
+    }
 
-    Alert.alert(
-      '¿Estás seguro?',
-      `Vas a solicitar el arriendo de:\n\n• Equipo: ${machineToBook.name}\n• Arrendador: ${machineToBook.owner_name || 'Propietario Vectum'}\n• Fecha: ${formattedDate}\n• Tarifa diaria: ${priceText}\n\n¿Deseas confirmar esta fecha?`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Sí, confirmar arriendo',
-          onPress: executeBooking,
-        },
-      ]
-    );
+    // Respaldo automático si dejan la patente vacía para cumplir restricción NOT NULL
+    const finalPlate =
+      machinePlate.trim().toUpperCase() ||
+      `VEC-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    setSubmitting(true);
+    try {
+      if (editingMachine) {
+        const { error } = await supabase
+          .from('machines')
+          .update({
+            name: machineName.trim(),
+            plate: finalPlate,
+            price_per_day: parsedPrice,
+            category: machineCategory.trim() || 'Maquinaria Pesada',
+          })
+          .eq('id', editingMachine.id);
+
+        if (error) throw error;
+
+        setModalVisible(false);
+        await fetchMachines();
+        Alert.alert(
+          'Equipo Actualizado',
+          `Los cambios de ${machineName.trim()} (${finalPlate}) fueron guardados.`
+        );
+      } else {
+        const { error } = await supabase.from('machines').insert([
+          {
+            name: machineName.trim(),
+            plate: finalPlate,
+            price_per_day: parsedPrice,
+            category: machineCategory.trim() || 'Maquinaria Pesada',
+            owner_name: user?.email || 'Propietario',
+            status: 'Pendiente',
+            rating: 5.0,
+          },
+        ]);
+
+        if (error) throw error;
+
+        setModalVisible(false);
+        await fetchMachines();
+        Alert.alert(
+          'Publicación Enviada a Revisión',
+          `Equipo ${machineName.trim()} (Patente: ${finalPlate}) quedó en estado PENDIENTE hasta ser aprobado en "3. Admin".`
+        );
+      }
+    } catch (error) {
+      Alert.alert('Error al guardar', error.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const executeBooking = async () => {
-    setSubmittingBooking(true);
+  // Seleccionar tarjeta
+  const handleSelectMachine = (item) => {
+    if (isSellerMode) {
+      openEditModal(item);
+      return;
+    }
+    setSelectedMachine(item);
+    setRentDays('1');
+    setRentModalVisible(true);
+  };
+
+  // Confirmar arriendo (Comprador)
+  const handleConfirmRent = async () => {
+    const daysNum = parseInt(rentDays, 10) || 1;
+    if (daysNum < 1) {
+      Alert.alert('Días inválidos', 'Ingresa al menos 1 día de arriendo.');
+      return;
+    }
+
+    setRenting(true);
     try {
+      const total = daysNum * Number(selectedMachine.price_per_day || 0);
+
       const { error } = await supabase.from('bookings').insert([
         {
-          machine_id: machineToBook.id,
-          machine_name: machineToBook.name,
-          owner_name: machineToBook.owner_name || 'Propietario Vectum',
-          client_email: user?.email || 'Cliente Invitado',
-          rental_date: selectedDayStr,
-          daily_price: Number(machineToBook.price_per_day) || 180000,
-          status: 'Confirmada',
+          machine_id: selectedMachine.id,
+          machine_name: selectedMachine.name || selectedMachine.title,
+          buyer_id: user?.id,
+          buyer_email: user?.email,
+          seller_email: selectedMachine.owner_name || user?.email,
+          days: daysNum,
+          total_price: total,
+          status: 'active',
         },
       ]);
 
       if (error) throw error;
 
-      setBookingModalVisible(false);
+      setRentModalVisible(false);
       Alert.alert(
-        '¡Arriendo Agendado!',
-        `Tu solicitud para el ${formatDateDisplay(selectedDayStr)} ha sido registrada con éxito.`
+        '¡Arriendo Registrado!',
+        `Tu solicitud por ${daysNum} día(s) ($${total}) quedó guardada. Revisa su estado en la pestaña "Actividad".`
       );
     } catch (err) {
-      Alert.alert('Error', 'No se pudo registrar el arriendo. Verifica la tabla bookings en Supabase.');
+      Alert.alert('Error al arrendar', err.message);
     } finally {
-      setSubmittingBooking(false);
+      setRenting(false);
     }
   };
 
-  // --- CALIFICACIÓN ---
-  const openRatingModal = (machine) => {
-    setMachineToRate(machine);
-    setSelectedStars(5);
-    setRatingModalVisible(true);
-  };
-
-  const handleSubmitRating = async () => {
-    if (!machineToRate) return;
-    setSubmittingRating(true);
-
-    try {
-      const currentRating = Number(machineToRate.rating) || 0;
-      const currentCount = Number(machineToRate.rating_count) || 0;
-
-      const newCount = currentCount + 1;
-      const newAverage = Number(
-        ((currentRating * currentCount + selectedStars) / newCount).toFixed(1)
-      );
-
-      const { error } = await supabase
-        .from('machines')
-        .update({ rating: newAverage, rating_count: newCount })
-        .eq('id', machineToRate.id);
-
-      if (error) throw error;
-
-      setRatingModalVisible(false);
-      setMachineToRate(null);
-      await fetchMachines();
-      Alert.alert('¡Gracias!', `Calificación registrada: ${selectedStars} estrellas.`);
-    } catch (err) {
-      Alert.alert('Error', 'No se pudo guardar la calificación.');
-    } finally {
-      setSubmittingRating(false);
-    }
-  };
-
-  // --- EDICIÓN DE PRECIO (ADMIN) ---
-  const openPriceModal = (machine) => {
-    setMachineToEditPrice(machine);
-    setNewPriceInput((machine.price_per_day || '').toString());
-    setPriceModalVisible(true);
-  };
-
-  const handleUpdatePrice = async () => {
-    const numericPrice = parseInt(newPriceInput.replace(/\D/g, ''), 10);
-    if (!numericPrice || numericPrice <= 0) {
-      Alert.alert('Aviso', 'Ingresa un precio válido mayor a 0.');
-      return;
-    }
-
-    setSavingPrice(true);
-    try {
-      const { error } = await supabase
-        .from('machines')
-        .update({ price_per_day: numericPrice })
-        .eq('id', machineToEditPrice.id);
-
-      if (error) throw error;
-
-      setPriceModalVisible(false);
-      setMachineToEditPrice(null);
-      await fetchMachines();
-      Alert.alert('Actualizado', 'Tarifa diaria modificada correctamente.');
-    } catch (err) {
-      Alert.alert('Error', 'No se pudo actualizar el precio.');
-    } finally {
-      setSavingPrice(false);
-    }
-  };
-
-  const handleDeleteMachine = (id, name) => {
-    Alert.alert(
-      'Eliminar Equipo',
-      `¿Estás seguro de eliminar "${name}" de tu flota?`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Eliminar',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const { error } = await supabase.from('machines').delete().eq('id', id);
-              if (error) throw error;
-              fetchMachines();
-            } catch (err) {
-              Alert.alert('Error', 'No se pudo eliminar el registro.');
-            }
-          },
-        },
-      ]
-    );
-  };
-
-  const filteredMachines = machines.filter((item) => {
-    if (showOnlySaved && !savedIds.includes(item.id)) return false;
-
-    const matchesCategory =
-      selectedCategory === 'Todas' || item.category === selectedCategory;
-    const query = searchQuery.toLowerCase();
-    const matchesSearch =
-      (item.name && item.name.toLowerCase().includes(query)) ||
-      (item.plate && item.plate.toLowerCase().includes(query)) ||
-      (item.category && item.category.toLowerCase().includes(query)) ||
-      (item.owner_name && item.owner_name.toLowerCase().includes(query));
-
-    return matchesCategory && matchesSearch;
-  });
-
-  const getCategoryCount = (catValue) => {
-    if (catValue === 'Todas') return machines.length;
-    return machines.filter((m) => m.category === catValue).length;
+  const handleLogout = async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) Alert.alert('Error', error.message);
   };
 
   const renderMachineCard = ({ item }) => {
-    const ratingValue = Number(item.rating) || 0;
-    const ratingCount = Number(item.rating_count) || 0;
-    const isSaved = savedIds.includes(item.id);
+    const isPending =
+      item.status === 'Pendiente' || item.status === 'pending';
 
     return (
       <TouchableOpacity
-        style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
-        activeOpacity={0.85}
-        onPress={() => openBookingModal(item)}
+        style={[
+          styles.card,
+          { backgroundColor: theme.card, borderColor: theme.border },
+        ]}
+        onPress={() => handleSelectMachine(item)}
       >
-        {/* FILA SUPERIOR: CATEGORÍA, ESTRELLAS, DISPONIBLE Y CORAZÓN */}
-        <View style={styles.cardHeader}>
-          <View style={styles.headerLeftBadges}>
-            <View style={[styles.categoryBadge, { backgroundColor: theme.badgeBg }]}>
-              <Text style={[styles.categoryBadgeText, { color: theme.primary }]}>
-                {item.category || 'Maquinaria'}
-              </Text>
-            </View>
-
+        <Image
+          source={{
+            uri:
+              item.image_url ||
+              'https://images.unsplash.com/photo-1581094288338-2314dddb7ece?auto=format&fit=crop&w=800&q=80',
+          }}
+          style={styles.cardImage}
+        />
+        <View style={styles.cardContent}>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: theme.text }]}>
+              {item.name || item.title}
+            </Text>
             <View style={[styles.ratingBadge, { backgroundColor: theme.iconBox }]}>
-              <Ionicons name="star" size={13} color="#f59e0b" />
-              <Text style={[styles.ratingBadgeText, { color: theme.text }]}>
-                {ratingCount > 0 ? ratingValue.toFixed(1) : 'Nuevo'}
-              </Text>
-              {ratingCount > 0 && (
-                <Text style={[styles.ratingCountText, { color: theme.subtext }]}>
-                  ({ratingCount})
-                </Text>
-              )}
+              <Ionicons name="star" size={14} color="#F59E0B" />
+              <Text style={styles.ratingText}>{item.rating || '5.0'}</Text>
             </View>
           </View>
 
-          <View style={styles.headerRightActions}>
-            <View style={styles.statusBadge}>
-              <View style={styles.statusDot} />
-              <Text style={styles.statusText}>{item.status || 'Disponible'}</Text>
-            </View>
-
-            <TouchableOpacity
-              style={[
-                styles.heartButton,
-                { backgroundColor: isSaved ? '#ffe4e6' : theme.iconBox },
-              ]}
-              onPress={() => toggleSaveMachine(item.id)}
-              activeOpacity={0.75}
-            >
-              <Ionicons
-                name={isSaved ? 'heart' : 'heart-outline'}
-                size={18}
-                color={isSaved ? '#e11d48' : theme.subtext}
-              />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* NOMBRE DEL EQUIPO */}
-        <Text style={[styles.machineName, { color: theme.text }]}>{item.name}</Text>
-
-        {/* PRECIO POR DÍA DE USO */}
-        <View style={styles.priceRow}>
-          <Text style={[styles.priceValue, { color: theme.text }]}>
-            {formatCLP(item.price_per_day)}
-          </Text>
-          <Text style={[styles.priceUnit, { color: theme.subtext }]}> / día de uso</Text>
-        </View>
-
-        {/* ESPECIFICACIONES */}
-        <View style={styles.detailsRow}>
-          <View style={styles.detailItem}>
-            <Ionicons name="speedometer-outline" size={16} color={theme.subtext} />
-            <Text style={[styles.detailText, { color: theme.subtext }]}>
-              Capacidad: {item.capacity || 'N/A'}
+          <View style={styles.metaRow}>
+            <Text style={[styles.cardCategory, { color: theme.subtext }]}>
+              {item.category || 'Maquinaria Industrial'}
             </Text>
+            {item.plate ? (
+              <View style={styles.plateBadge}>
+                <Text style={styles.plateBadgeText}>{item.plate}</Text>
+              </View>
+            ) : null}
           </View>
 
-          {item.plate ? (
-            <View style={styles.detailItem}>
-              <Ionicons name="card-outline" size={16} color={theme.subtext} />
-              <Text style={[styles.detailText, { color: theme.subtext }]}>
-                Patente: {item.plate}
+          <View style={[styles.cardFooter, { borderTopColor: theme.border }]}>
+            <Text style={[styles.priceText, { color: theme.text }]}>
+              ${item.price_per_day}{' '}
+              <Text style={[styles.priceUnit, { color: theme.subtext }]}>
+                / día
               </Text>
-            </View>
-          ) : null}
-        </View>
-
-        {/* PIE DE TARJETA: NOMBRE DEL ARRENDADOR Y ACCIONES */}
-        <View style={[styles.cardFooter, { borderTopColor: theme.border }]}>
-          <View style={styles.ownerInfoBox}>
-            <Ionicons name="person-circle-outline" size={19} color={theme.primary} />
-            <Text
-              style={[styles.ownerNameText, { color: theme.subtext }]}
-              numberOfLines={1}
-            >
-              {item.owner_name || 'Propietario Vectum'}
             </Text>
-          </View>
 
-          <View style={styles.footerRightActions}>
-            {!isAdminMode && (
-              <TouchableOpacity
-                style={[styles.rateActionButton, { borderColor: theme.border }]}
-                onPress={() => openRatingModal(item)}
-              >
-                <Ionicons name="star-outline" size={15} color="#f59e0b" />
-                <Text style={[styles.rateActionText, { color: theme.text }]}>Calificar</Text>
-              </TouchableOpacity>
-            )}
-
-            {isAdminMode && (
-              <>
-                <TouchableOpacity
-                  style={[styles.rateActionButton, { borderColor: theme.border }]}
-                  onPress={() => openPriceModal(item)}
-                >
-                  <Ionicons name="create-outline" size={15} color={theme.primary} />
-                  <Text style={[styles.rateActionText, { color: theme.text }]}>Precio</Text>
-                </TouchableOpacity>
+            {!isSellerMode ? (
+              <View style={styles.rentPill}>
+                <Text style={styles.rentPillText}>Arrendar</Text>
+                <Ionicons name="arrow-forward" size={14} color="#0f172a" />
+              </View>
+            ) : (
+              <View style={styles.sellerFooterActions}>
+                <View style={styles.verifiedTag}>
+                  <Ionicons
+                    name={isPending ? 'time-outline' : 'shield-checkmark'}
+                    size={14}
+                    color={isPending ? '#F59E0B' : '#10B981'}
+                  />
+                  <Text
+                    style={[
+                      styles.verifiedText,
+                      { color: isPending ? '#F59E0B' : '#10B981' },
+                    ]}
+                  >
+                    {isPending ? 'Pendiente' : 'Disponible'}
+                  </Text>
+                </View>
 
                 <TouchableOpacity
-                  style={styles.deleteButton}
-                  onPress={() => handleDeleteMachine(item.id, item.name)}
+                  style={styles.editPill}
+                  onPress={() => openEditModal(item)}
                 >
-                  <Ionicons name="trash-outline" size={18} color="#ef4444" />
+                  <Ionicons name="create-outline" size={14} color="#ffffff" />
+                  <Text style={styles.editPillText}>Editar</Text>
                 </TouchableOpacity>
-              </>
+              </View>
             )}
           </View>
         </View>
@@ -444,511 +318,307 @@ export default function HomeScreen({ navigation }) {
     );
   };
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const calculatedTotal =
+    (parseInt(rentDays, 10) || 1) * Number(selectedMachine?.price_per_day || 0);
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* ENCABEZADO DINÁMICO */}
-      <View style={[styles.header, { backgroundColor: theme.card }]}>
-        <View>
-          <Text style={[styles.brandTitle, { color: theme.text }]}>Vectum</Text>
-          <Text style={[styles.subtitle, { color: theme.subtext }]}>
-            {isAdminMode
-              ? 'Panel de Gestión de Flota'
-              : 'Toca un equipo para agendar fecha de arriendo'}
-          </Text>
-        </View>
-
-        {isAdminMode && (
-          <TouchableOpacity
-            style={[styles.addButton, { backgroundColor: theme.primary }]}
-            onPress={() => navigation.navigate('AddVehicleScreen')}
-          >
-            <Ionicons name="add" size={20} color="#ffffff" />
-            <Text style={styles.addButtonText}>Nueva</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-
-      {/* BARRA DE BÚSQUEDA */}
       <View
         style={[
-          styles.searchContainer,
-          { backgroundColor: theme.card, borderColor: theme.border },
+          styles.header,
+          { backgroundColor: theme.card, borderBottomColor: theme.border },
         ]}
       >
-        <Ionicons name="search-outline" size={20} color={theme.subtext} />
-        <TextInput
-          style={[styles.searchInput, { color: theme.text }]}
-          placeholder="Buscar equipo, categoría, patente o dueño..."
-          placeholderTextColor={theme.subtext}
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-        />
-        {searchQuery.length > 0 && (
-          <TouchableOpacity onPress={() => setSearchQuery('')}>
-            <Ionicons name="close-circle" size={18} color={theme.subtext} />
+        <View>
+          <Text style={styles.brandTitle}>VECTUM</Text>
+          <Text style={[styles.brandSub, { color: theme.subtext }]}>
+            {isSellerMode
+              ? 'Vista Vendedor • Gestión de Flota'
+              : 'Vista Comprador • Catálogo B2B'}
+          </Text>
+        </View>
+
+        <View style={styles.headerActions}>
+          {isSellerMode && (
+            <TouchableOpacity style={styles.addBtn} onPress={openCreateModal}>
+              <Ionicons name="add" size={22} color="#0F172A" />
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity onPress={handleLogout} style={styles.logoutBtn}>
+            <Ionicons name="log-out-outline" size={22} color={theme.subtext} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* SELECTOR RÁPIDO DE LOS 3 ROLES */}
+      <View
+        style={[
+          styles.roleSwitcherBar,
+          { backgroundColor: theme.card, borderBottomColor: theme.border },
+        ]}
+      >
+        <TouchableOpacity
+          style={[
+            styles.roleChip,
+            activeRole === 'buyer' && styles.roleChipActiveBuyer,
+          ]}
+          onPress={() => switchViewRole('buyer')}
+        >
+          <Text
+            style={[
+              styles.roleChipText,
+              { color: activeRole === 'buyer' ? '#FFFFFF' : theme.subtext },
+            ]}
+          >
+            1. Comprador
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.roleChip,
+            activeRole === 'seller' && styles.roleChipActiveSeller,
+          ]}
+          onPress={() => switchViewRole('seller')}
+        >
+          <Text
+            style={[
+              styles.roleChipText,
+              { color: activeRole === 'seller' ? '#FFFFFF' : theme.subtext },
+            ]}
+          >
+            2. Vendedor
+          </Text>
+        </TouchableOpacity>
+
+        {isSuperAdmin && (
+          <TouchableOpacity
+            style={[
+              styles.roleChip,
+              activeRole === 'superadmin' && { backgroundColor: '#f59e0b' },
+            ]}
+            onPress={() => switchViewRole('superadmin')}
+          >
+            <Text
+              style={[
+                styles.roleChipText,
+                {
+                  color:
+                    activeRole === 'superadmin' ? '#0f172a' : '#f59e0b',
+                },
+              ]}
+            >
+              3. Admin
+            </Text>
           </TouchableOpacity>
         )}
       </View>
 
-      {/* FILA DE FILTROS: CATEGORÍAS + GUARDADOS */}
-      <View style={styles.filterBarRow}>
-        <TouchableOpacity
-          style={[
-            styles.categoryDropdownBtn,
-            { backgroundColor: theme.card, borderColor: theme.border },
-          ]}
-          onPress={() => setCategoryModalVisible(true)}
-          activeOpacity={0.8}
-        >
-          <View style={styles.categoryDropdownLeft}>
-            <Ionicons name="filter-outline" size={17} color={theme.primary} />
-            <Text style={[styles.categoryDropdownLabel, { color: theme.subtext }]}>
-              Categorías:
-            </Text>
-            <View style={[styles.selectedPill, { backgroundColor: theme.badgeBg }]}>
-              <Text style={[styles.selectedPillText, { color: theme.primary }]}>
-                {selectedCategory}
-              </Text>
-            </View>
-          </View>
-          <Ionicons name="chevron-down" size={17} color={theme.subtext} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[
-            styles.savedFilterBtn,
-            {
-              backgroundColor: showOnlySaved ? '#ffe4e6' : theme.card,
-              borderColor: showOnlySaved ? '#fda4af' : theme.border,
-            },
-          ]}
-          onPress={() => setShowOnlySaved((prev) => !prev)}
-          activeOpacity={0.8}
-        >
-          <Ionicons
-            name={showOnlySaved || savedIds.length > 0 ? 'heart' : 'heart-outline'}
-            size={18}
-            color={showOnlySaved || savedIds.length > 0 ? '#e11d48' : theme.subtext}
-          />
-          <Text
-            style={[
-              styles.savedFilterText,
-              { color: showOnlySaved ? '#be123c' : theme.text },
-            ]}
-          >
-            {savedIds.length}
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* MODAL CALENDARIO DE ARRIENDO */}
-      <Modal
-        visible={bookingModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setBookingModalVisible(false)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setBookingModalVisible(false)}
-        >
-          <View
-            style={[
-              styles.bookingModalBox,
-              { backgroundColor: theme.card, borderColor: theme.border },
-            ]}
-            onStartShouldSetResponder={() => true}
-          >
-            <View style={styles.bookingHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.bookingTitle, { color: theme.text }]}>
-                  Agendar Arriendo
-                </Text>
-                <Text style={[styles.bookingMachineName, { color: theme.primary }]}>
-                  {machineToBook?.name}
-                </Text>
-                <Text style={[styles.bookingOwnerText, { color: theme.subtext }]}>
-                  Publicado por: {machineToBook?.owner_name || 'Propietario Vectum'} •{' '}
-                  {formatCLP(machineToBook?.price_per_day)}/día
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => setBookingModalVisible(false)}>
-                <Ionicons name="close-circle" size={26} color={theme.subtext} />
-              </TouchableOpacity>
-            </View>
-
-            {/* NAVEGACIÓN DE MES */}
-            <View style={[styles.calendarNav, { backgroundColor: theme.iconBox }]}>
-              <TouchableOpacity onPress={() => changeMonth(-1)} style={styles.monthArrow}>
-                <Ionicons name="chevron-back" size={20} color={theme.text} />
-              </TouchableOpacity>
-              <Text style={[styles.monthTitle, { color: theme.text }]}>
-                {MONTHS_ES[calendarDate.getMonth()]} {calendarDate.getFullYear()}
-              </Text>
-              <TouchableOpacity onPress={() => changeMonth(1)} style={styles.monthArrow}>
-                <Ionicons name="chevron-forward" size={20} color={theme.text} />
-              </TouchableOpacity>
-            </View>
-
-            {/* CABECERA DÍAS DE LA SEMANA */}
-            <View style={styles.weekRow}>
-              {WEEKDAYS_ES.map((day) => (
-                <Text key={day} style={[styles.weekDayText, { color: theme.subtext }]}>
-                  {day}
-                </Text>
-              ))}
-            </View>
-
-            {/* CUADRÍCULA DE DÍAS */}
-            <View style={styles.daysGrid}>
-              {getCalendarDays().map((dayNum, idx) => {
-                if (!dayNum) {
-                  return <View key={`empty-${idx}`} style={styles.dayCell} />;
-                }
-
-                const cellDate = new Date(
-                  calendarDate.getFullYear(),
-                  calendarDate.getMonth(),
-                  dayNum
-                );
-                const isPast = cellDate < today;
-                const isoStr = `${calendarDate.getFullYear()}-${String(
-                  calendarDate.getMonth() + 1
-                ).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-                const isSelected = selectedDayStr === isoStr;
-
-                return (
-                  <TouchableOpacity
-                    key={isoStr}
-                    disabled={isPast}
-                    onPress={() => setSelectedDayStr(isoStr)}
-                    style={[
-                      styles.dayCell,
-                      isSelected && { backgroundColor: theme.primary, borderRadius: 10 },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.dayCellText,
-                        { color: isPast ? '#94a3b8' : theme.text },
-                        isPast && { opacity: 0.4 },
-                        isSelected && { color: '#ffffff', fontWeight: '800' },
-                      ]}
-                    >
-                      {dayNum}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {/* RESUMEN FECHA ELEGIDA */}
-            <View style={[styles.selectedDateBanner, { backgroundColor: theme.badgeBg }]}>
-              <Ionicons name="calendar" size={18} color={theme.primary} />
-              <Text style={[styles.selectedDateText, { color: theme.primary }]}>
-                {selectedDayStr
-                  ? `Día elegido: ${formatDateDisplay(selectedDayStr)}`
-                  : 'Toca un día disponible en el calendario'}
-              </Text>
-            </View>
-
-            {/* BOTÓN FIJAR DÍA */}
-            <TouchableOpacity
-              style={[
-                styles.confirmBookingBtn,
-                {
-                  backgroundColor: selectedDayStr ? theme.primary : '#94a3b8',
-                },
-              ]}
-              onPress={handleConfirmBookingPrompt}
-              disabled={submittingBooking}
-            >
-              {submittingBooking ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <Text style={styles.confirmBookingBtnText}>Fijar Día de Arriendo</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </TouchableOpacity>
-      </Modal>
-
-      {/* MODAL DESPLEGABLE DE CATEGORÍAS */}
-      <Modal
-        visible={categoryModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCategoryModalVisible(false)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setCategoryModalVisible(false)}
-        >
-          <View
-            style={[
-              styles.modalContent,
-              { backgroundColor: theme.card, borderColor: theme.border },
-            ]}
-          >
-            <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
-              <Text style={[styles.modalTitle, { color: theme.text }]}>
-                Filtrar por Categoría
-              </Text>
-              <TouchableOpacity onPress={() => setCategoryModalVisible(false)}>
-                <Ionicons name="close" size={22} color={theme.subtext} />
-              </TouchableOpacity>
-            </View>
-
-            {CATEGORIES.map((cat) => {
-              const isSelected = selectedCategory === cat.value;
-              const count = getCategoryCount(cat.value);
-              return (
-                <TouchableOpacity
-                  key={cat.value}
-                  style={[
-                    styles.modalOption,
-                    isSelected && { backgroundColor: theme.badgeBg },
-                  ]}
-                  onPress={() => {
-                    setSelectedCategory(cat.value);
-                    setCategoryModalVisible(false);
-                  }}
-                >
-                  <View style={styles.modalOptionLeft}>
-                    <Ionicons
-                      name={cat.icon}
-                      size={20}
-                      color={isSelected ? theme.primary : theme.subtext}
-                    />
-                    <Text
-                      style={[
-                        styles.modalOptionText,
-                        { color: isSelected ? theme.primary : theme.text },
-                        isSelected && { fontWeight: '700' },
-                      ]}
-                    >
-                      {cat.label}
-                    </Text>
-                  </View>
-
-                  <View style={styles.modalOptionRight}>
-                    <View style={[styles.countBadge, { backgroundColor: theme.iconBox }]}>
-                      <Text style={[styles.countBadgeText, { color: theme.subtext }]}>
-                        {count}
-                      </Text>
-                    </View>
-                    {isSelected && (
-                      <Ionicons
-                        name="checkmark-circle"
-                        size={20}
-                        color={theme.primary}
-                        style={{ marginLeft: 8 }}
-                      />
-                    )}
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </TouchableOpacity>
-      </Modal>
-
-      {/* MODAL DE CALIFICACIÓN CON ESTRELLAS */}
-      <Modal
-        visible={ratingModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setRatingModalVisible(false)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setRatingModalVisible(false)}
-        >
-          <View
-            style={[
-              styles.ratingModalBox,
-              { backgroundColor: theme.card, borderColor: theme.border },
-            ]}
-            onStartShouldSetResponder={() => true}
-          >
-            <Text style={[styles.ratingModalTitle, { color: theme.text }]}>
-              Calificar Maquinaria
-            </Text>
-            <Text style={[styles.ratingModalSubtitle, { color: theme.subtext }]}>
-              {machineToRate?.name}
-            </Text>
-
-            <View style={styles.starsRow}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <TouchableOpacity
-                  key={star}
-                  onPress={() => setSelectedStars(star)}
-                  style={styles.starButton}
-                >
-                  <Ionicons
-                    name={star <= selectedStars ? 'star' : 'star-outline'}
-                    size={36}
-                    color={star <= selectedStars ? '#f59e0b' : theme.subtext}
-                  />
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={[styles.selectedStarsLabel, { color: theme.text }]}>
-              {selectedStars} {selectedStars === 1 ? 'estrella' : 'estrellas'}
-            </Text>
-
-            <View style={styles.ratingModalButtons}>
-              <TouchableOpacity
-                style={[styles.cancelRateBtn, { borderColor: theme.border }]}
-                onPress={() => setRatingModalVisible(false)}
-              >
-                <Text style={[styles.cancelRateText, { color: theme.subtext }]}>
-                  Cancelar
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.confirmRateBtn, { backgroundColor: theme.primary }]}
-                onPress={handleSubmitRating}
-                disabled={submittingRating}
-              >
-                {submittingRating ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <Text style={styles.confirmRateText}>Enviar Voto</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </TouchableOpacity>
-      </Modal>
-
-      {/* MODAL EDITAR PRECIO (ADMIN) */}
-      <Modal
-        visible={priceModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPriceModalVisible(false)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setPriceModalVisible(false)}
-        >
-          <View
-            style={[
-              styles.ratingModalBox,
-              { backgroundColor: theme.card, borderColor: theme.border },
-            ]}
-            onStartShouldSetResponder={() => true}
-          >
-            <Text style={[styles.ratingModalTitle, { color: theme.text }]}>
-              Editar Tarifa Diaria
-            </Text>
-            <Text style={[styles.ratingModalSubtitle, { color: theme.subtext }]}>
-              {machineToEditPrice?.name}
-            </Text>
-
-            <TextInput
-              style={[
-                styles.priceEditInput,
-                {
-                  borderColor: theme.border,
-                  color: theme.text,
-                },
-              ]}
-              keyboardType="numeric"
-              placeholder="Ej: 250000"
-              placeholderTextColor={theme.subtext}
-              value={newPriceInput}
-              onChangeText={setNewPriceInput}
-            />
-
-            <View style={styles.ratingModalButtons}>
-              <TouchableOpacity
-                style={[styles.cancelRateBtn, { borderColor: theme.border }]}
-                onPress={() => setPriceModalVisible(false)}
-              >
-                <Text style={[styles.cancelRateText, { color: theme.subtext }]}>
-                  Cancelar
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.confirmRateBtn, { backgroundColor: theme.primary }]}
-                onPress={handleUpdatePrice}
-                disabled={savingPrice}
-              >
-                {savingPrice ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <Text style={styles.confirmRateText}>Guardar</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </TouchableOpacity>
-      </Modal>
-
-      {/* CONTADOR DE RESULTADOS */}
-      <View style={styles.resultsBar}>
-        <Text style={[styles.resultsText, { color: theme.subtext }]}>
-          {showOnlySaved
-            ? `Maquinarias guardadas (${filteredMachines.length})`
-            : `Equipos disponibles (${filteredMachines.length})`}
-        </Text>
-      </View>
-
-      {/* LISTADO DE MAQUINARIA */}
       {loading ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={[styles.loadingText, { color: theme.subtext }]}>
-            Cargando flota...
-          </Text>
-        </View>
+        <ActivityIndicator size="large" color="#F59E0B" style={{ marginTop: 50 }} />
       ) : (
         <FlatList
-          data={filteredMachines}
-          keyExtractor={(item) => item.id?.toString() || Math.random().toString()}
+          data={machines}
+          keyExtractor={(item) => item.id.toString()}
           renderItem={renderMachineCard}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={styles.list}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor="#F59E0B"
+            />
           }
           ListEmptyComponent={
-            <View style={styles.emptyBox}>
-              <Ionicons
-                name={showOnlySaved ? 'heart-dislike-outline' : 'construct-outline'}
-                size={48}
-                color={theme.subtext}
-              />
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                {showOnlySaved
-                  ? 'Aún no tienes equipos guardados'
-                  : 'No hay maquinaria en esta vista'}
-              </Text>
-              <Text style={[styles.emptySubtitle, { color: theme.subtext }]}>
-                {showOnlySaved
-                  ? 'Toca el corazón en cualquier maquinaria para guardarla aquí.'
-                  : isAdminMode
-                  ? 'Presiona "+ Nueva" para publicar tu primer equipo.'
-                  : 'Intenta con otra categoría o término de búsqueda.'}
-              </Text>
-            </View>
+            <Text style={[styles.emptyText, { color: theme.subtext }]}>
+              {isSellerMode
+                ? 'No hay publicaciones registradas. Presiona + para subir una oferta.'
+                : 'No hay maquinaria disponible en este momento.'}
+            </Text>
           }
         />
       )}
 
-      {/* BOTÓN FLOTANTE ESTILO AIRBNB */}
-      <RoleSwitchPill />
+      {/* MODAL SUBIR O EDITAR MAQUINARIA (VENDEDOR) */}
+      <Modal visible={modalVisible} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalBox,
+              { backgroundColor: theme.card, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.modalTitle, { color: theme.text }]}>
+              {editingMachine ? 'Editar Publicación' : 'Publicar Maquinaria'}
+            </Text>
+            <Text style={[styles.modalNote, { color: theme.subtext }]}>
+              {editingMachine
+                ? 'Modifica los datos y patente del equipo publicado.'
+                : 'Pasará por revisión del Super Administrador antes de quedar Disponible.'}
+            </Text>
+
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.background,
+                  color: theme.text,
+                  borderColor: theme.border,
+                },
+              ]}
+              placeholder="Nombre del equipo (ej. Retroexcavadora CAT 420)"
+              placeholderTextColor="#64748B"
+              value={machineName}
+              onChangeText={setMachineName}
+            />
+
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.background,
+                  color: theme.text,
+                  borderColor: theme.border,
+                },
+              ]}
+              placeholder="Patente / Placa (ej. ABCD-12)"
+              placeholderTextColor="#64748B"
+              autoCapitalize="characters"
+              value={machinePlate}
+              onChangeText={setMachinePlate}
+            />
+
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.background,
+                  color: theme.text,
+                  borderColor: theme.border,
+                },
+              ]}
+              placeholder="Categoría (ej. Excavación, Elevación)"
+              placeholderTextColor="#64748B"
+              value={machineCategory}
+              onChangeText={setMachineCategory}
+            />
+
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.background,
+                  color: theme.text,
+                  borderColor: theme.border,
+                },
+              ]}
+              placeholder="Tarifa por día (ej. 120000)"
+              placeholderTextColor="#64748B"
+              keyboardType="numeric"
+              value={machinePrice}
+              onChangeText={setMachinePrice}
+            />
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: '#334155' }]}
+                onPress={() => setModalVisible(false)}
+              >
+                <Text style={{ color: '#FFF', fontWeight: 'bold' }}>
+                  Cancelar
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: '#F59E0B' }]}
+                onPress={handleSaveMachine}
+                disabled={submitting}
+              >
+                <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>
+                  {submitting
+                    ? 'Guardando...'
+                    : editingMachine
+                    ? 'Guardar Cambios'
+                    : 'Enviar a Revisión'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL ARRENDAR MAQUINARIA (COMPRADOR) */}
+      <Modal visible={rentModalVisible} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalBox,
+              { backgroundColor: theme.card, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.modalTitle, { color: theme.text }]}>
+              Solicitar Arriendo
+            </Text>
+            <Text style={[styles.modalNote, { color: theme.subtext }]}>
+              Equipo: {selectedMachine?.name || selectedMachine?.title}
+              {selectedMachine?.plate ? ` • Patente: ${selectedMachine.plate}` : ''} ($
+              {selectedMachine?.price_per_day}/día)
+            </Text>
+
+            <Text
+              style={{ color: theme.text, fontWeight: '700', marginBottom: 6 }}
+            >
+              Cantidad de días de arriendo:
+            </Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.background,
+                  color: theme.text,
+                  borderColor: theme.border,
+                },
+              ]}
+              keyboardType="numeric"
+              value={rentDays}
+              onChangeText={setRentDays}
+            />
+
+            <View style={[styles.totalBox, { backgroundColor: theme.iconBox }]}>
+              <Text style={{ color: theme.subtext, fontSize: 13 }}>
+                Total estimado:
+              </Text>
+              <Text
+                style={{ color: '#f59e0b', fontSize: 22, fontWeight: '900' }}
+              >
+                ${calculatedTotal}
+              </Text>
+            </View>
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: '#334155' }]}
+                onPress={() => setRentModalVisible(false)}
+              >
+                <Text style={{ color: '#FFF', fontWeight: 'bold' }}>
+                  Cancelar
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalBtn, { backgroundColor: '#2563eb' }]}
+                onPress={handleConfirmRent}
+                disabled={renting}
+              >
+                <Text style={{ color: '#FFF', fontWeight: 'bold' }}>
+                  {renting ? 'Procesando...' : 'Confirmar Arriendo'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -959,299 +629,147 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 12,
-  },
-  brandTitle: { fontSize: 24, fontWeight: '800' },
-  subtitle: { fontSize: 13, marginTop: 2 },
-  addButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-  },
-  addButtonText: { color: '#ffffff', fontWeight: '700', fontSize: 13, marginLeft: 4 },
-  searchContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: 20,
-    marginTop: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  searchInput: { flex: 1, marginLeft: 10, fontSize: 14 },
-  filterBarRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    marginTop: 10,
-    gap: 10,
-  },
-  categoryDropdownBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  categoryDropdownLeft: { flexDirection: 'row', alignItems: 'center' },
-  categoryDropdownLabel: { fontSize: 13, fontWeight: '600', marginLeft: 6, marginRight: 6 },
-  selectedPill: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 8 },
-  selectedPillText: { fontSize: 12, fontWeight: '700' },
-  savedFilterBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 5,
-  },
-  savedFilterText: { fontSize: 13, fontWeight: '700' },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    justifyContent: 'center',
-    paddingHorizontal: 20,
-  },
-  bookingModalBox: {
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 20,
-  },
-  bookingHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 14,
-  },
-  bookingTitle: { fontSize: 18, fontWeight: '800' },
-  bookingMachineName: { fontSize: 15, fontWeight: '700', marginTop: 2 },
-  bookingOwnerText: { fontSize: 12, marginTop: 2 },
-  calendarNav: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderRadius: 12,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    marginBottom: 12,
-  },
-  monthArrow: { padding: 4 },
-  monthTitle: { fontSize: 15, fontWeight: '700' },
-  weekRow: { flexDirection: 'row', marginBottom: 6 },
-  weekDayText: {
-    flex: 1,
-    textAlign: 'center',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  daysGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginBottom: 14,
-  },
-  dayCell: {
-    width: '14.28%',
-    height: 38,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  dayCellText: { fontSize: 14, fontWeight: '600' },
-  selectedDateBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 10,
-    marginBottom: 14,
-    gap: 8,
-  },
-  selectedDateText: { fontSize: 13, fontWeight: '700' },
-  confirmBookingBtn: {
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  confirmBookingBtnText: { color: '#ffffff', fontSize: 15, fontWeight: '800' },
-  modalContent: {
-    borderRadius: 18,
-    borderWidth: 1,
-    paddingBottom: 8,
-    overflow: 'hidden',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
+    padding: 16,
     borderBottomWidth: 1,
   },
-  modalTitle: { fontSize: 16, fontWeight: '700' },
-  modalOption: {
+  brandTitle: {
+    color: '#F59E0B',
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: 1,
+  },
+  brandSub: { fontSize: 12 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  addBtn: {
+    backgroundColor: '#F59E0B',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  logoutBtn: { padding: 4 },
+  roleSwitcherBar: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 13,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+    borderBottomWidth: 1,
   },
-  modalOptionLeft: { flexDirection: 'row', alignItems: 'center' },
-  modalOptionText: { fontSize: 15, marginLeft: 12 },
-  modalOptionRight: { flexDirection: 'row', alignItems: 'center' },
-  countBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10 },
-  countBadgeText: { fontSize: 12, fontWeight: '700' },
-  ratingModalBox: {
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 22,
-    alignItems: 'center',
-  },
-  ratingModalTitle: { fontSize: 18, fontWeight: '800' },
-  ratingModalSubtitle: {
-    fontSize: 14,
-    marginTop: 4,
-    marginBottom: 18,
-    textAlign: 'center',
-  },
-  priceEditInput: {
-    width: '100%',
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 18,
-    fontSize: 16,
-  },
-  starsRow: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 10 },
-  starButton: { padding: 4 },
-  selectedStarsLabel: { fontSize: 14, fontWeight: '700', marginBottom: 20 },
-  ratingModalButtons: { flexDirection: 'row', gap: 12, width: '100%' },
-  cancelRateBtn: {
+  roleChip: {
     flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
     alignItems: 'center',
+    backgroundColor: 'rgba(148, 163, 184, 0.12)',
   },
-  cancelRateText: { fontSize: 14, fontWeight: '700' },
-  confirmRateBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
+  roleChipActiveBuyer: {
+    backgroundColor: '#2563eb',
   },
-  confirmRateText: { color: '#ffffff', fontSize: 14, fontWeight: '700' },
-  resultsBar: { paddingHorizontal: 20, marginTop: 14, marginBottom: 6 },
-  resultsText: { fontSize: 13, fontWeight: '700' },
-  listContent: { paddingHorizontal: 20, paddingTop: 6, paddingBottom: 95 },
-  card: {
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-    elevation: 2,
+  roleChipActiveSeller: {
+    backgroundColor: '#059669',
   },
+  roleChipText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  list: { padding: 12, gap: 14 },
+  card: { borderRadius: 14, overflow: 'hidden', borderWidth: 1 },
+  cardImage: { width: '100%', height: 160, backgroundColor: '#334155' },
+  cardContent: { padding: 14 },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
   },
-  headerLeftBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  categoryBadge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 6 },
-  categoryBadgeText: { fontSize: 12, fontWeight: '700' },
+  cardTitle: { fontSize: 17, fontWeight: 'bold', flex: 1 },
   ratingBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-    borderRadius: 6,
-    gap: 3,
-  },
-  ratingBadgeText: { fontSize: 12, fontWeight: '700' },
-  ratingCountText: { fontSize: 11, fontWeight: '600' },
-  headerRightActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#f0fdf4',
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 12,
+    borderRadius: 8,
+    gap: 4,
   },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#16a34a',
-    marginRight: 5,
-  },
-  statusText: { color: '#15803d', fontSize: 11, fontWeight: '600' },
-  heartButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    justifyContent: 'center',
+  ratingText: { color: '#F59E0B', fontWeight: 'bold', fontSize: 12 },
+  metaRow: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
   },
-  machineName: { fontSize: 17, fontWeight: '700', marginBottom: 6 },
-  priceRow: { flexDirection: 'row', alignItems: 'baseline', marginBottom: 10 },
-  priceValue: { fontSize: 18, fontWeight: '800' },
-  priceUnit: { fontSize: 13, fontWeight: '500' },
-  detailsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginBottom: 12 },
-  detailItem: { flexDirection: 'row', alignItems: 'center' },
-  detailText: { fontSize: 13, marginLeft: 5 },
+  cardCategory: { fontSize: 13 },
+  plateBadge: {
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  plateBadgeText: {
+    color: '#F59E0B',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
   cardFooter: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    borderTopWidth: 1,
+    marginTop: 12,
     paddingTop: 10,
+    borderTopWidth: 1,
   },
-  ownerInfoBox: {
+  priceText: { fontSize: 18, fontWeight: 'bold' },
+  priceUnit: { fontSize: 13, fontWeight: 'normal' },
+  rentPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
-    paddingRight: 8,
-  },
-  ownerNameText: {
-    fontSize: 13,
-    fontWeight: '600',
-    marginLeft: 6,
-  },
-  footerRightActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  rateActionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    backgroundColor: '#f59e0b',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 8,
-    borderWidth: 1,
     gap: 4,
   },
-  rateActionText: { fontSize: 12, fontWeight: '700' },
-  deleteButton: { padding: 6, backgroundColor: '#fef2f2', borderRadius: 8 },
-  centerBox: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  loadingText: { marginTop: 10, fontSize: 14 },
-  emptyBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 50 },
-  emptyTitle: { fontSize: 16, fontWeight: '700', marginTop: 12 },
-  emptySubtitle: {
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 4,
-    paddingHorizontal: 30,
+  rentPillText: { color: '#0f172a', fontWeight: '800', fontSize: 12 },
+  sellerFooterActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  verifiedTag: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  verifiedText: { fontSize: 12, fontWeight: '600' },
+  editPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#10b981',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    gap: 4,
   },
+  editPillText: { color: '#ffffff', fontWeight: '800', fontSize: 12 },
+  emptyText: {
+    textAlign: 'center',
+    marginTop: 40,
+    fontSize: 14,
+    paddingHorizontal: 20,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalBox: { borderRadius: 16, padding: 20, borderWidth: 1 },
+  modalTitle: { fontSize: 18, fontWeight: 'bold', marginBottom: 6 },
+  modalNote: { fontSize: 12, marginBottom: 14 },
+  input: { borderRadius: 10, padding: 12, marginBottom: 12, borderWidth: 1 },
+  totalBox: {
+    padding: 12,
+    borderRadius: 10,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  modalButtons: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  modalBtn: { flex: 1, padding: 12, borderRadius: 10, alignItems: 'center' },
 });
